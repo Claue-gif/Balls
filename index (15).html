@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Ball Survivor</title>
+<style>
+body{margin:0;background:#000;display:flex;justify-content:center;align-items:center;height:100vh;overflow:hidden}
+canvas{width:min(100vw,150vh);touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="900" height="600"></canvas>
+<script>
+const W=900,H=600,cv=document.getElementById('c'),c=cv.getContext('2d');
+let g,keys={},mouse={x:600,y:300,down:false},last=performance.now();
+const newGame=()=>({x:W/2,y:H/2,hp:100,xp:0,level:1,next:5,damage:1,delay:.35,guns:1,bullets:[],enemies:[],time:0,shot:0,spawn:0,choosing:false});
+
+function spawn(){
+  const side=Math.random()<.5;
+  const x=side?(Math.random()<.5?-20:W+20):Math.random()*W;
+  const y=side?Math.random()*H:(Math.random()<.5?-20:H+20);
+  g.enemies.push({x,y,hp:1+Math.floor(g.time/30),speed:Math.min(200,60+Math.random()*40+g.time*.5)});
+}
+
+function update(dt){
+  let mx=!!(keys.KeyD||keys.ArrowRight)-!!(keys.KeyA||keys.ArrowLeft);
+  let my=!!(keys.KeyS||keys.ArrowDown)-!!(keys.KeyW||keys.ArrowUp);
+  const len=Math.hypot(mx,my)||1;
+  g.x=Math.max(18,Math.min(W-18,g.x+mx/len*250*dt));
+  g.y=Math.max(18,Math.min(H-18,g.y+my/len*250*dt));
+  g.time+=dt; g.shot-=dt; g.spawn-=dt;
+  if(mouse.down&&g.shot<=0){
+    const a=Math.atan2(mouse.y-g.y,mouse.x-g.x);
+    for(let i=0;i<g.guns;i++){
+      const t=a+(i-(g.guns-1)/2)*Math.PI/18;
+      g.bullets.push({x:g.x+Math.cos(t)*35,y:g.y+Math.sin(t)*35,vx:Math.cos(t)*550,vy:Math.sin(t)*550});
+    }
+    g.shot=g.delay;
+  }
+  if(g.spawn<=0){spawn();g.spawn=Math.max(.25,1.2-g.time*.01);}
+  g.bullets=g.bullets.filter(b=>{
+    b.x+=b.vx*dt; b.y+=b.vy*dt;
+    if(b.x<0||b.x>W||b.y<0||b.y>H)return false;
+    const e=g.enemies.find(e=>Math.hypot(b.x-e.x,b.y-e.y)<18);
+    if(!e)return true;
+    e.hp-=g.damage;
+    if(e.hp<=0){g.enemies.splice(g.enemies.indexOf(e),1);g.xp++;}
+    return false;
+  });
+  g.enemies=g.enemies.filter(e=>{
+    const d=Math.hypot(g.x-e.x,g.y-e.y)||1;
+    e.x+=(g.x-e.x)/d*e.speed*dt; e.y+=(g.y-e.y)/d*e.speed*dt;
+    if(Math.hypot(g.x-e.x,g.y-e.y)<32){g.hp-=10;return false;}
+    return true;
+  });
+  if(g.xp>=g.next){g.xp-=g.next;g.level++;g.next+=4;g.choosing=true;}
+}
+
+function circle(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,7);c.fill();}
+function text(t,y,size){c.fillStyle='#f0f0f0';c.font=size+'px sans-serif';c.fillText(t,W/2,y);}
+
+function draw(){
+  c.fillStyle='#000';c.fillRect(0,0,W,H);
+  c.fillStyle='#23232d';
+  for(let x=0;x<W;x+=50)c.fillRect(x,0,1,H);
+  for(let y=0;y<H;y+=50)c.fillRect(0,y,W,1);
+  g.bullets.forEach(b=>circle(b.x,b.y,4,'#ffdc3c'));
+  g.enemies.forEach(e=>circle(e.x,e.y,14,'#e63232'));
+  c.save();c.translate(g.x,g.y);c.rotate(Math.atan2(mouse.y-g.y,mouse.x-g.x));
+  c.fillStyle='#9696a0';c.fillRect(8,-6,28,12);c.restore();
+  circle(g.x,g.y,18,'#2882ff');
+  c.textAlign='left';c.fillStyle='#f0f0f0';c.font='22px sans-serif';
+  c.fillText(`HP ${Math.max(0,g.hp)}   Level ${g.level}   XP ${g.xp}/${g.next}   Time ${Math.floor(g.time)}s`,12,28);
+  c.textAlign='center';
+  const lines=g.hp<=0?['GAME OVER',`You survived ${Math.floor(g.time)} seconds`,'Press R to restart']
+    :g.choosing?['LEVEL UP!','1: Shoot faster','2: Stronger bullets','3: Extra bullet']:[];
+  lines.forEach((t,i)=>text(t,200+i*50,i?26:52));
+}
+
+addEventListener('keydown',e=>{
+  if(e.code.startsWith('Arrow'))e.preventDefault();
+  keys[e.code]=true;
+  if(g.hp<=0&&e.code==='KeyR')g=newGame();
+  else if(g.choosing&&['1','2','3'].includes(e.key)){
+    if(e.key==='1')g.delay=Math.max(.08,g.delay*.8);
+    else if(e.key==='2')g.damage++;
+    else g.guns=Math.min(7,g.guns+1);
+    g.choosing=false;
+  }
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('blur',()=>{keys={};mouse.down=false;});
+function point(e){const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;}
+addEventListener('pointermove',point);
+addEventListener('pointerdown',e=>{point(e);if(e.button===0)mouse.down=true;});
+addEventListener('pointerup',()=>mouse.down=false);
+
+function loop(now){
+  const dt=Math.max(0,Math.min((now-last)/1000,.05));last=now;
+  if(g.hp>0&&!g.choosing)update(dt);
+  draw();requestAnimationFrame(loop);
+}
+g=newGame();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
