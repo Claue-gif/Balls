@@ -1,4 +1,4 @@
-# Blue Ball Survivor
+# Blue Ball is racist
 
 You are a blue circle with a rectangle gun. Shoot red circles, because you are racist, level up and survive as long as you can. Dont let them touch you..  Youarea blue ball, you are supperior to them since you gun.
 
