@@ -50,12 +50,22 @@ import * as THREE from 'three';
 import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 const W=900,H=600,$=id=>document.getElementById(id),cv=$('c'),c=$('hud').getContext('2d'),ui=$('ui');
 const set={diff:'Normal',map:'Void',color:'#2882ff',enemy:'Chase',cheat:false,quality:'High',shake:true,jokes:true,nofun:false};
-const DIFF={Easy:.7,Normal:1,Hard:1.4};
+const DIFF={Easy:.7,Normal:1,Hard:1.2,Harder:1.35,Impossible:1.45};
+const MIX=['red','red','green','red','purple'];
+// hordes = size of each red horde; with more than one, the last is the finisher
+const CFG={
+  Easy:      {cap:12,rate:1,  mix:MIX,hordes:[4],        dodge:0,  predict:0, lead:.2,avoid:120,purple:1,   tank:1},
+  Normal:    {cap:22,rate:1,  mix:MIX,hordes:[5],        dodge:.35,predict:1, lead:.5,avoid:190,purple:1.2, tank:1},
+  Hard:      {cap:24,rate:1,  mix:MIX,hordes:[4],        dodge:.5, predict:1.4,lead:.85,avoid:280,purple:1.4,tank:1},
+  Harder:    {cap:30,rate:1.1,mix:MIX,hordes:[3,6],      dodge:.65,predict:1.6,lead:1, avoid:300,purple:1.4, tank:4},
+  Impossible:{cap:40,rate:1.5,mix:['red','purple','red','green','red','purple','red','purple'],
+              hordes:[3,3,3,3,5],dodge:.75,predict:1.8,lead:1,avoid:320,purple:1.45,tank:4}
+};
 const MAPS={Void:1,Lawn:1,Lava:1,Desert:1,Snow:1};
 const JOKES=['Why did the ball quit? It was tired of being pushed around.','Loading skill... file not found.','Tip: not dying increases survival.','This setting does nothing. Trust it.','Certified round since day one.'];
 let g,state,keys={},memes=[],mouse={x:600,y:300,h:18,down:false},last=performance.now();
 
-const newGame=()=>({x:W/2,y:H/2,vx:0,vy:0,z:0,vz:0,gun:'Blaster',ammo:0,pickups:[],drop:0,towerDrop:0,h:new Array(216).fill(0),course:[],eshots:[],path:0,next:[],hp:100,xp:0,level:1,goal:5,damage:1,delay:.35,guns:1,speed:250,bullets:[],enemies:[],time:0,shot:0,spawn:0,flash:0});
+const newGame=()=>({x:W/2,y:H/2,vx:0,vy:0,z:0,vz:0,gun:'Blaster',ammo:0,pickups:[],drop:0,towerDrop:0,h:new Array(216).fill(0),r:{},made:0,reds:0,rallies:[],rnext:[],course:[],eshots:[],path:0,next:[],hp:100,xp:0,level:1,goal:5,damage:1,delay:.35,guns:1,speed:250,bullets:[],enemies:[],time:0,shot:0,spawn:0,flash:0});
 
 function panel(html,buttons){
   ui.innerHTML=html;
@@ -120,8 +130,29 @@ function choose(i){if(!choices[i])return;choices[i][2]();state='play';hide();}
 
 // ---------- terrain: a grid of boxes ----------
 const C=50,COLS=18,ROWS=12,L=40;   // cell size, grid size, height of one box level
-const levelAt=(x,y)=>{const i=Math.floor(x/C),j=Math.floor(y/C);return i<0||j<0||i>=COLS||j>=ROWS?0:g.h[j*COLS+i];};
+const DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
+// height at a point, in box levels. A ramp cell slopes up one level toward DIRS[g.r[cell]]
+const levelAt=(x,y)=>{
+  const i=Math.floor(x/C),j=Math.floor(y/C);if(i<0||j<0||i>=COLS||j>=ROWS)return 0;
+  const k=j*COLS+i,d=g.r[k];if(d===undefined)return g.h[k];
+  const [dx,dy]=DIRS[d];return g.h[k]+Math.max(0,Math.min(1,.5+(x/C-i-.5)*dx+(y/C-j-.5)*dy));
+};
 const ground=(x,y,r=0)=>L*(r?Math.max(levelAt(x-r,y-r),levelAt(x+r,y-r),levelAt(x-r,y+r),levelAt(x+r,y+r)):levelAt(x,y));
+// put ramps where there is flat ground on one side and a ledge one level up on the other
+function addRamps(h,course){
+  const r={},spots=[];
+  for(let j=1;j<ROWS-1;j++)for(let i=1;i<COLS-1;i++)DIRS.forEach(([dx,dy],d)=>{
+    const k=j*COLS+i,up=(j+dy)*COLS+i+dx,back=(j-dy)*COLS+i-dx;
+    if(h[up]===h[k]+1&&h[back]===h[k]&&!course.includes(k)&&!course.includes(up))spots.push([k,d,up,back]);
+  });
+  const used=new Set();
+  for(const [k,d,up,back] of spots.sort(()=>Math.random()-.5)){
+    if(Object.keys(r).length>=10)break;
+    if([k,up,back].some(v=>used.has(v)))continue;
+    r[k]=d;used.add(k).add(up).add(back);
+  }
+  return r;
+}
 function noise(){
   const v=Array.from({length:64},Math.random),at=(i,j)=>v[(j&7)*8+(i&7)],s=t=>t*t*(3-2*t);
   return(x,y)=>{const i=x|0,j=y|0,a=s(x-i),b=s(y-j);return(at(i,j)*(1-a)+at(i+1,j)*a)*(1-b)+(at(i,j+1)*(1-a)+at(i+1,j+1)*a)*b;};
@@ -148,7 +179,7 @@ function generate(map){
   for(let j=0;j<4;j++)for(let i=0;i<7;i++)h[idx(i,j)]=0;
   const course=[idx(1,1),idx(3,1),idx(5,1),idx(5,3)];
   course.forEach((cell,k)=>h[cell]=k+1);
-  return{h,course};
+  return{h,course,r:addRamps(h,course)};
 }
 function start(){
   state='play';g=newGame();
@@ -171,11 +202,12 @@ function move(dt){
   // one axis at a time, so you slide along box walls
   const nx=Math.max(18,Math.min(W-18,g.x+g.vx*dt));
   if(nx!==g.x+g.vx*dt)g.vx*=-.5;
-  if(ground(nx,g.y,12)<=g.z+6)g.x=nx;else g.vx=0;
+  if(ground(nx,g.y,12)<=g.z+12)g.x=nx;else g.vx=0;
   const ny=Math.max(18,Math.min(H-18,g.y+g.vy*dt));
   if(ny!==g.y+g.vy*dt)g.vy*=-.5;
-  if(ground(g.x,ny,12)<=g.z+6)g.y=ny;else g.vy=0;
+  if(ground(g.x,ny,12)<=g.z+12)g.y=ny;else g.vy=0;
   const floorZ=ground(g.x,g.y,12);
+  if(!air&&g.vz<=0&&g.z-floorZ<12)g.z=floorZ;
   if(keys.Space&&g.z<=floorZ+.5&&g.vz<=0)g.vz=JUMP;
   g.vz-=GRAVITY*dt;g.z+=g.vz*dt;
   if(g.z<=floorZ){if(g.vz<-250)burst(g.x,g.y,0xaaaaaa,5,g.z);g.z=floorZ;g.vz=0;}
@@ -266,7 +298,7 @@ function pickups(dt){
 
 // ---------- enemies ----------
 function spawn(){
-  if(g.enemies.length>=16)return;
+  if(g.enemies.length>=CFG[set.diff].cap)return;
   const d=DIFF[set.diff],lazy=set.enemy==='Lazy';
   let x,y;
   do{
@@ -274,48 +306,158 @@ function spawn(){
     x=side?(Math.random()<.5?25:W-25):25+Math.random()*(W-50);
     y=side?25+Math.random()*(H-50):(Math.random()<.5?25:H-25);
   }while(Math.hypot(x-g.x,y-g.y)<250);
-  g.enemies.push({x,y,z:ground(x,y,10)+160,vz:0,kx:0,ky:0,hp:(1+Math.floor(g.time/30))*(lazy?2:1),
+  const cf=CFG[set.diff],role=cf.mix[g.made++%cf.mix.length];
+  g.enemies.push({role,group:role==='red'?g.reds++%cf.hordes.length:0,angry:8+Math.random()*14,charging:false,x,y,z:ground(x,y,10)+160,vz:0,kx:0,ky:0,hp:(1+Math.floor(g.time/30))*(lazy?2:1)*(role==='purple'?cf.tank:1),
     speed:Math.min(170,70+Math.random()*30+g.time*.3)*d*(lazy?.6:1),phase:Math.random()*7,side:Math.random()<.5?1:-1,
     mode:'stalk',timer:2+Math.random()*3,cool:2+Math.random()*2,wind:0,gun:null,burst:0});
 }
 // cheapest route from every cell to the player (climbing costs more than walking)
-function routes(){
+function routes(px=g.x,py=g.y){
   const cost=new Array(COLS*ROWS).fill(Infinity),next=[],open=[];
-  const goal=Math.min(ROWS-1,g.y/C|0)*COLS+Math.min(COLS-1,g.x/C|0);
+  const goal=Math.min(ROWS-1,py/C|0)*COLS+Math.min(COLS-1,px/C|0);
   cost[goal]=0;next[goal]=goal;open.push(goal);
   while(open.length){
     let best=0;for(let k=1;k<open.length;k++)if(cost[open[k]]<cost[open[best]])best=k;
     const u=open.splice(best,1)[0],i=u%COLS,j=u/COLS|0;
     for(const [a,b] of [[i+1,j],[i-1,j],[i,j+1],[i,j-1]]){
       if(a<0||b<0||a>=COLS||b>=ROWS)continue;
-      const v=b*COLS+a,up=g.h[u]-g.h[v],c=cost[u]+1+(up>1?up*3:up>0?.3:0);
+      const v=b*COLS+a;
+      // height of each cell on the edge they share
+      const edge=(from,to)=>{const d=g.r[from];if(d===undefined)return[g.h[from],0];
+        const dot=DIRS[d][0]*(to%COLS-from%COLS)+DIRS[d][1]*((to/COLS|0)-(from/COLS|0));
+        return[g.h[from]+(dot>0?1:0),dot?0:1];};
+      const [eu,su]=edge(u,v),[ev,sv]=edge(v,u),up=eu-ev;
+      const c=cost[u]+1+(up>1?up*3:up>0?2:0)+su+sv;
       if(c<cost[v]){cost[v]=c;next[v]=u;open.push(v);}
     }
   }
   return next;
 }
 // where to head to get to the player
-function toward(e){
-  const i=Math.min(COLS-1,Math.max(0,e.x/C|0)),j=Math.min(ROWS-1,Math.max(0,e.y/C|0)),cell=j*COLS+i,n=g.next[cell];
-  if(n===undefined||n===cell)return[g.x-e.x,g.y-e.y];
+function toward(e,next=g.next,px=g.x,py=g.y){
+  const i=Math.min(COLS-1,Math.max(0,e.x/C|0)),j=Math.min(ROWS-1,Math.max(0,e.y/C|0)),cell=j*COLS+i,n=next[cell];
+  if(n===undefined||n===cell)return[px-e.x,py-e.y];
   return[(n%COLS+.5)*C-e.x,((n/COLS|0)+.5)*C-e.y];
 }
-function think(e,dt){
-  const dist=Math.hypot(g.x-e.x,g.y-e.y);
-  e.timer-=dt;
-  if(e.timer<=0){
-    if(e.mode==='stalk'&&dist<340){e.mode='charge';e.timer=2.5;}
-    else{e.mode='stalk';e.timer=2+Math.random()*3;e.side*=-1;}
+// can the enemy walk straight at a point without hitting a wall?
+function clear(e,x,y){
+  for(let t=.2;t<=1;t+=.2)if(ground(e.x+(x-e.x)*t,e.y+(y-e.y)*t)>e.z+12)return false;
+  return true;
+}
+// jump sideways out of the way of some of your bullets
+function dodge(e,dt){
+  e.dodge=(e.dodge||0)-dt;e.seen??=new WeakSet();
+  if(e.dodge>0)return;
+  for(const b of g.bullets){
+    const rx=e.x-b.x,ry=e.y-b.y,s=Math.hypot(b.vx,b.vy)||1,ahead=(rx*b.vx+ry*b.vy)/s,off=(b.vx*ry-b.vy*rx)/s;
+    if(ahead<0||ahead>150||Math.abs(off)>24||e.seen.has(b))continue;
+    e.seen.add(b);
+    if(Math.random()<CFG[set.diff].dodge){
+      const side=off>=0?1:-1;e.kx=-b.vy/s*side*260;e.ky=b.vx/s*side*260;e.dodge=1.2;return;
+    }
   }
-  let [dx,dy]=toward(e),speed=e.speed*(e.gun?.6:1);   // carrying a gun slows them down
-  // look for a free gun nearby first
-  const loot=!e.gun&&g.pickups.find(p=>Math.abs(p.z-e.z)<45&&Math.hypot(p.x-e.x,p.y-e.y)<220);
+}
+// ---------- team brain ----------
+// Red builds a horde at a meeting point, Purple stops you breaking it up, Green gives covering fire.
+// is this spot hidden from you behind a box or hill?
+function hidden(x,y){
+  const eye=Math.max(g.z,ground(x,y))+20;
+  for(let t=.1;t<.95;t+=.08)if(ground(g.x+(x-g.x)*t,g.y+(y-g.y)*t)>eye)return true;
+  return false;
+}
+// the ambush spot: out of sight, walls around it, not too far to strike, not where you are heading
+function pickRally(){
+  let best=null,score=-Infinity;
+  const others=g.rallies.filter(Boolean);
+  for(let k=0;k<80;k++){
+    const x=60+Math.random()*(W-120),y=60+Math.random()*(H-120),d=Math.hypot(x-g.x,y-g.y);
+    if(ground(x,y,20)>L||d<200)continue;
+    let walls=0;for(let a=0;a<8;a++)if(ground(x+Math.cos(a*Math.PI/4)*70,y+Math.sin(a*Math.PI/4)*70)>ground(x,y))walls++;
+    const heading=(g.vx*(x-g.x)+g.vy*(y-g.y))/d;
+    const crowd=others.some(o=>Math.hypot(o.x-x,o.y-y)<180)?250:0;
+    const v=-crowd+(hidden(x,y)?300:0)+walls*25-Math.abs(d-300)*.6-heading*.5;
+    if(v>score){score=v;best={x,y,wait:0};}
+  }
+  return best||{x:W-g.x,y:H-g.y,wait:0};
+}
+// are you trapped against the edge or boxed in by walls?
+function cornered(){
+  let blocked=0;
+  for(let a=0;a<8;a++){
+    const x=g.x+Math.cos(a*Math.PI/4)*90,y=g.y+Math.sin(a*Math.PI/4)*90;
+    if(x<0||y<0||x>W||y>H||ground(x,y)>g.z+12)blocked++;
+  }
+  return blocked>=3;
+}
+// Easy hordes only happen now and then
+const hording=()=>set.diff!=='Easy'||g.time%45>33;
+const desperate=()=>g.hp<=30&&['Hard','Harder','Impossible'].includes(set.diff);
+function plan(){
+  const sizes=CFG[set.diff].hordes;
+  sizes.forEach((size,n)=>{
+    const waiting=g.enemies.filter(e=>e.role==='red'&&e.group===n&&!e.charging);
+    let R=g.rallies[n];
+    if(!R||Math.hypot(g.x-R.x,g.y-R.y)<130){g.rallies[n]=null;R=g.rallies[n]=pickRally();}
+    g.rnext[n]=routes(R.x,R.y);
+    const ready=waiting.filter(e=>Math.hypot(e.x-R.x,e.y-R.y)<90),full=ready.length>=size;
+    if(full)R.wait+=.25;
+    const finisher=sizes.length>1&&n===sizes.length-1;
+    const chance=cornered()||Math.hypot(g.x-R.x,g.y-R.y)<260;
+    const strike=full&&(finisher?g.hp<=55||R.wait>20:chance||R.wait>(sizes.length>1?2:6));
+    const weak=g.hp<=30&&waiting.length>=3;
+    if(!hording()||!(strike||weak))return;
+    const front=Math.atan2(g.vy,g.vx);
+    (weak?waiting:ready).forEach((e,i,all)=>{e.charging=true;e.slot=front+i/all.length*Math.PI*2;});
+    g.rallies[n]=null;
+  });
+}
+function think(e,dt){
+  const dist=Math.hypot(g.x-e.x,g.y-e.y)||1;
+  let [dx,dy]=toward(e),speed=e.speed*(e.gun?.6:1);
+  const cf=CFG[set.diff],R=e.role==='red'?g.rallies[e.group]:g.rallies.filter(Boolean)[0];
+  const aimAt=(x,y)=>{if(clear(e,x,y)){dx=x-e.x;dy=y-e.y;}};
+  const loot=!e.gun&&!e.charging&&g.pickups.find(p=>Math.abs(p.z-e.z)<45&&Math.hypot(p.x-e.x,p.y-e.y)<180);
+  e.angry-=dt;
+  if(desperate()){   // you are weak: everyone rushes you, wildly
+    dx=g.x-e.x+Math.sin(g.time*4+e.phase)*90;dy=g.y-e.y+Math.cos(g.time*3+e.phase)*90;
+    if(!clear(e,g.x,g.y))[dx,dy]=toward(e);
+    speed*=1.2;
+  }else if(set.diff==='Easy'&&!e.charging&&(e.angry>0||(e.role==='red'&&hording()))){
+    if(e.role==='red'&&hording()&&R){[dx,dy]=toward(e,g.rnext[e.group],R.x,R.y);}
+    else{   // just strolling around the map
+      if(!e.spot||Math.hypot(e.spot.x-e.x,e.spot.y-e.y)<30||Math.random()<dt*.15)e.spot={x:40+Math.random()*(W-80),y:40+Math.random()*(H-80)};
+      dx=e.spot.x-e.x;dy=e.spot.y-e.y;speed*=.6;
+    }
+  }else if(e.role==='red'){
+    const pals=g.enemies.filter(o=>o!==e&&o.role==='red'&&Math.hypot(o.x-e.x,o.y-e.y)<150).length;
+    if(e.charging&&pals<1&&dist>150)e.charging=false;   // alone: go back and regroup
+    if(e.charging){
+      speed*=1.4;
+      const r=dist>140?100:0;   // surround first, then close in together
+      aimAt(g.x+Math.cos(e.slot)*r,g.y+Math.sin(e.slot)*r);
+    }else if(R){
+      if(dist<(set.diff==='Normal'||set.diff==='Easy'?120:200)){dx=e.x-g.x;dy=e.y-g.y;}   // not enough friends yet: back off
+      else{
+        [dx,dy]=toward(e,g.rnext[e.group],R.x,R.y);
+        if(Math.hypot(R.x-e.x,R.y-e.y)<45)speed*=.15;
+      }
+    }
+  }else if(e.role==='green'){
+    if(dist<cf.avoid){
+      dx=e.x-g.x;dy=e.y-g.y;
+      const nx=e.x+dx/dist*60,ny=e.y+dy/dist*60;   // cornered: slip out sideways
+      if(nx<20||ny<20||nx>W-20||ny>H-20||!clear(e,nx,ny)){dx=-(g.y-e.y)*e.side;dy=(g.x-e.x)*e.side;}
+    }
+    else if(dist<cf.avoid+140&&clear(e,g.x,g.y)){dx=-(g.y-e.y)*e.side;dy=(g.x-e.x)*e.side;speed*=.7;}
+  }else{
+    // Purple: block the path to the horde, otherwise cut you off
+    const toR=R?Math.hypot(R.x-g.x,R.y-g.y)||1:0;
+    if(R&&toR<230&&dist>70)aimAt(g.x+(R.x-g.x)*.4,g.y+(R.y-g.y)*.4);   // too close to the ambush: block you
+    else if(R&&dist>110&&Math.sin(g.time*1.3+e.phase)<.3)aimAt(g.x-(R.x-g.x)/toR*90,g.y-(R.y-g.y)/toR*90);   // get behind you and push you toward it
+    else if(dist<320){const T=Math.min(.8,dist/350)*cf.predict;aimAt(g.x+g.vx*T,g.y+g.vy*T);}
+    speed=Math.min(240,speed*cf.purple);
+  }
   if(loot){dx=loot.x-e.x;dy=loot.y-e.y;}
-  else if(e.mode==='stalk'&&dist<230&&Math.abs(g.z-e.z)<60){
-    // circle around the player, keeping a distance
-    const out=(dist-170)/80,ux=(g.x-e.x)/dist,uy=(g.y-e.y)/dist;
-    dx=-uy*e.side+ux*out;dy=ux*e.side+uy*out;
-  }else if(e.mode==='charge')speed*=1.35;
   let a=Math.atan2(dy,dx);
   if(set.enemy==='Zigzag')a+=Math.sin(g.time*5+e.phase)*.8;
   return[Math.cos(a)*speed,Math.sin(a)*speed];
@@ -324,18 +466,20 @@ function walk(e,vx,vy,dt){
   let climb=false;
   for(const [ax,ay] of [[vx*dt,0],[0,vy*dt]]){
     const x=Math.max(16,Math.min(W-16,e.x+ax)),y=Math.max(16,Math.min(H-16,e.y+ay)),top=ground(x,y,10);
-    if(top<=e.z+6){e.x=x;e.y=y;continue;}
+    if(top<=e.z+12){e.x=x;e.y=y;continue;}
     if(top-e.z>45)climb=true;                                   // too tall to jump: climb it
     else if(e.z<=ground(e.x,e.y,10)+.5&&e.vz<=0)e.vz=JUMP;      // hop up
   }
   if(climb){e.vz=0;e.z+=90*dt;return;}
+  if(e.vz<=0&&e.z-ground(e.x,e.y,10)>0&&e.z-ground(e.x,e.y,10)<10)e.z=ground(e.x,e.y,10);
   e.vz-=GRAVITY*dt;e.z+=e.vz*dt;
   const f=ground(e.x,e.y,10);if(e.z<=f){e.z=f;e.vz=0;}
 }
 // straight shot (or an arc if gravity is set) that leads a moving player
 function enemyShot(e,speed,damage,gravity,spread,life,kind){
   const T=Math.max(.15,Math.hypot(g.x-e.x,g.y-e.y)/speed);
-  const ax=g.x+g.vx*T*.5-e.x,ay=g.y+g.vy*T*.5-e.y,a=Math.atan2(ay,ax)+spread;
+  const lead=e.role==='green'?CFG[set.diff].lead:.5;
+  const ax=g.x+g.vx*T*lead-e.x,ay=g.y+g.vy*T*lead-e.y,a=Math.atan2(ay,ax)+spread;
   const v=Math.hypot(ax,ay)/T,h=e.z+22;
   g.eshots.push({x:e.x,y:e.y,h,vx:Math.cos(a)*v,vy:Math.sin(a)*v,vh:(g.z+18-h)/T+gravity*T/2,gravity,damage,life,kind});
 }
@@ -344,12 +488,13 @@ function attack(e,dt){
   e.cool-=dt;
   if(e.wind>0){   // they swell up before throwing, so you can dodge
     e.wind-=dt;
-    if(e.wind<=0){enemyShot(e,270,6,320,0,4,'Ball');e.cool=3+Math.random()*2.5;}
+    if(e.wind<=0){const bot=CFG[set.diff].lead>=1;enemyShot(e,bot?420:270,6,bot?0:320,0,4,'Ball');e.cool=(g.enemies.some(o=>o.charging)?1.2:2.5)+Math.random();}
     return;
   }
+  if(set.diff==='Easy'&&e.angry>0)return;
   if(e.cool>0||dist>420||e.z>ground(e.x,e.y,10)+1)return;
   // enemy guns: less damage and slower bullets than yours
-  if(!e.gun)e.wind=.5;
+  if(!e.gun){if(e.role==='green')e.wind=.4;}
   else if(e.gun==='Shotgun'){if(dist<200){for(const s of [-.2,0,.2])enemyShot(e,330,4,0,s,.6,'Shotgun');e.cool=2;}}
   else if(e.gun==='Minigun'){enemyShot(e,480,2,0,(Math.random()-.5)*.25,2,'Minigun');e.cool=++e.burst%6?.14:2;}
   else if(e.gun==='Ray Gun'){enemyShot(e,420,15,0,0,2,'Ray Gun');e.cool=3;}
@@ -373,9 +518,10 @@ function enemyShots(dt){
 function update(dt){
   move(dt);shoot(dt);pickups(dt);
   g.time+=dt;g.spawn-=dt;g.flash-=dt;g.path-=dt;
-  if(g.spawn<=0){spawn();g.spawn=Math.max(.6,1.9-g.time*.01)/DIFF[set.diff];}
-  if(g.path<=0){g.next=routes();g.path=.25;}
+  if(g.spawn<=0){spawn();g.spawn=Math.max(.6,1.9-g.time*.01)/DIFF[set.diff]/CFG[set.diff].rate;}
+  if(g.path<=0){g.next=routes();plan();g.path=.25;}
   g.enemies=g.enemies.filter(e=>{
+    dodge(e,dt);
     const [vx,vy]=think(e,dt),still=e.wind>0?.2:1,drag=Math.exp(-7*dt);
     walk(e,vx*still+e.kx,vy*still+e.ky,dt);e.kx*=drag;e.ky*=drag;
     attack(e,dt);
@@ -488,9 +634,16 @@ function boxLook(name){
   return{faces:[side,side,top,side,side,side],edge};
 }
 const gold=new THREE.LineBasicMaterial({color:0xffdc3c});
+const wedge=new THREE.ExtrudeGeometry(new THREE.Shape([[-.5,0],[.5,0],[.5,1]].map(p=>new THREE.Vector2(...p))),{depth:1,bevelEnabled:false}).translate(0,0,-.5),wedgeEdges=new THREE.EdgesGeometry(wedge);
 function buildTerrain(){
   terrain.clear();
   const look=boxLooks[set.map]??=boxLook(set.map);
+  for(const [k,d] of Object.entries(g.r)){
+    const i=+k,m=mesh(wedge,look.faces[0],terrain),[dx,dy]=DIRS[d];
+    m.scale.set(C,L,C);m.rotation.y=Math.atan2(-dy,dx);
+    m.position.set(X((i%COLS+.5)*C),g.h[i]*L,Z(((i/COLS|0)+.5)*C));
+    m.add(new THREE.LineSegments(wedgeEdges,look.edge));
+  }
   g.h.forEach((v,i)=>{
     if(!v)return;
     const box=mesh(cube,look.faces,terrain);box.scale.set(C,v*L,C);
@@ -563,6 +716,7 @@ function bounceDemo(dt){
   return show;
 }
 
+const roleMats=Object.fromEntries([['red',0xe63232],['green',0x2fbf55],['purple',0x9b45e6]].map(([k,c])=>[k,std({color:c,roughness:.38,metalness:.55,flatShading:true,emissive:c,emissiveIntensity:.18})]));
 const enemyGeo=new THREE.IcosahedronGeometry(15,1);
 const enemyMat=std({color:0xe63232,roughness:.38,metalness:.55,flatShading:true,emissive:0x330000});
 const rocketMat=std({color:0xff4fd0,emissive:0xff2fb0,emissiveIntensity:1.5});
@@ -666,6 +820,7 @@ function draw(dt){
   sync(enemyMeshes,g.enemies,enemyGeo,enemyMat,15,true);
   sync(bulletMeshes,g.bullets,bulletGeo,bulletMat,18,false);
   for(const [e,m] of enemyMeshes){
+    m.material=roleMats[e.role];
     if(e.gun&&!m.userData.gun){const gm=m.userData.gun=gunCopy(e.gun);gm.scale.setScalar(.8);m.add(gm);}
     if(e.gun)m.rotation.set(0,-Math.atan2(g.y-e.y,g.x-e.x),0);
     else m.rotation.set(clock*2+e.phase,clock*1.4+e.phase,0);
