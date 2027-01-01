@@ -1,10 +1,6 @@
 # Blue Ball Survivor
 
-You are a blue ball with a rectangle gun. Shoot the red circles, level up and survive as long as you can.
-
-## Run it
-    pip install -r requirements.txt
-    python main.py
+You are a blue circle with a rectangle gun. Shoot red circles, because you are racist, level up and survive as long as you can. Dont let them touch you..  Youarea blue ball, you are supperior to them since you gun.
 
 ## Controls
 - Move: WASD or arrow keys
