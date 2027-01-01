@@ -3,105 +3,205 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blue Ball Survivor</title>
+<title>Balls</title>
 <style>
-body{margin:0;background:#000;display:flex;justify-content:center;align-items:center;height:100vh;overflow:hidden}
-canvas{width:min(100vw,150vh);touch-action:none}
+body{margin:0;background:#000;display:flex;justify-content:center;align-items:center;height:100vh;overflow:hidden;font:clamp(11px,2.2vmin,18px) "Comic Sans MS","Chalkboard SE",cursive;color:#f0f0f0}
+#stage{position:relative;width:min(100vw,150vh);aspect-ratio:3/2}
+canvas{width:100%;height:100%;display:block;cursor:crosshair}
+#ui{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:safe center;gap:.5em;overflow:auto;background:#000c;text-align:center}
+button,select,input{font:inherit}
+button{background:#f0f0f0;color:#000;border:3px solid #2882ff;border-radius:8px;padding:.3em 1.2em;cursor:pointer;min-width:12em}
+button:hover,button:focus-visible{background:#ffdc3c;transform:rotate(-1deg)}
+h1{margin:0;font-size:5em;line-height:1;transform:rotate(-6deg);display:flex;align-items:center;text-shadow:3px 3px #e63232,-2px -1px #2882ff}
+#b{width:.62em;height:1em;margin-right:.04em;filter:drop-shadow(3px 3px #e63232)}
+h2{margin:0}
+#meme{position:absolute;right:1%;bottom:1%;max-width:18%;max-height:25%;display:none;transform:rotate(7deg);pointer-events:none}
 </style>
 </head>
 <body>
+<div id="stage">
 <canvas id="c" width="900" height="600"></canvas>
+<div id="ui"></div>
+<img id="meme" alt="uploaded meme">
+</div>
 <script>
-const W=900,H=600,cv=document.getElementById('c'),c=cv.getContext('2d');
-let g,keys={},mouse={x:600,y:300,down:false},last=performance.now();
-const newGame=()=>({x:W/2,y:H/2,hp:100,xp:0,level:1,next:5,damage:1,delay:.35,guns:1,bullets:[],enemies:[],time:0,shot:0,spawn:0,choosing:false});
+const W=900,H=600,$=id=>document.getElementById(id),cv=$('c'),c=cv.getContext('2d'),ui=$('ui');
+const set={diff:'Normal',map:'Void',color:'#2882ff',enemy:'Chase',cheat:false,shake:true,jokes:true,nofun:false};
+const DIFF={Easy:.7,Normal:1,Hard:1.4};
+const MAPS={Void:['#000','#23232d'],Lawn:['#14351c','#245c30'],Lava:['#2a0a05','#6b2108']};
+const JOKES=['Why did the ball quit? It was tired of being pushed around.','Loading skill... file not found.','Tip: not dying increases survival.','This setting does nothing. Trust it.','Certified round since day one.'];
+let g,state,keys={},memes=[],mouse={x:600,y:300,down:false},last=performance.now();
+
+const newGame=()=>({x:W/2,y:H/2,hp:100,xp:0,level:1,next:5,damage:1,delay:.35,guns:1,speed:250,bullets:[],enemies:[],time:0,shot:0,spawn:0,flash:0});
+
+function panel(html,buttons){
+  ui.innerHTML=html;
+  for(const [label,fn] of buttons){
+    const b=document.createElement('button');b.textContent=label;b.onclick=()=>{b.blur();fn();};ui.append(b);
+  }
+  ui.style.display='flex';
+}
+function hide(){ui.style.display='none';ui.innerHTML='';}
+const joke=()=>set.jokes&&!set.nofun?`<small>${JOKES[Math.random()*JOKES.length|0]}</small>`:'';
+
+function menu(){
+  state='menu';g=newGame();
+  panel(`<h1 aria-label="Balls"><svg id="b" viewBox="0 0 62 100"><circle cx="31" cy="27" r="25" fill="#f0f0f0"/><circle cx="34" cy="71" r="28" fill="#f0f0f0"/><rect x="4" y="3" width="14" height="95" rx="7" fill="#f0f0f0"/></svg><span aria-hidden="true">ALLS</span></h1>${joke()}`,
+    [['Play',lobby],['Settings',()=>settings(menu)],['Upload meme PNGs',upload]]);
+}
+function upload(){
+  const i=document.createElement('input');i.type='file';i.accept='image/png';i.multiple=true;
+  i.onchange=()=>{for(const f of i.files){const img=new Image();img.onload=()=>{memes.push(img);$('meme').src=img.src;showMeme();};img.src=URL.createObjectURL(f);}};
+  i.click();
+}
+function showMeme(){$('meme').style.display=memes.length&&!set.nofun&&state!=='play'?'block':'none';}
+function pick(key,label,opts){
+  return `<label>${label} <select data-k="${key}">${opts.map(([v,n])=>`<option value="${v}"${set[key]===v?' selected':''}>${n}</option>`).join('')}</select></label>`;
+}
+function check(key,label){return `<label><input type="checkbox" data-k="${key}"${set[key]?' checked':''}> ${label}</label>`;}
+const same=a=>a.map(v=>[v,v]);
+
+function settings(back){
+  state='settings';
+  panel(`<h2>Settings</h2>${check('shake','Screen shake (emotional damage)')}${check('jokes','Dad jokes (cannot be un-heard)')}${check('nofun','Serious business mode (no memes, no jokes, no joy)')}${joke()}`,
+    [['Do not press',()=>{alertText('You pressed it. Your ball is disappointed.',back);}],['Back',back]]);
+}
+function alertText(t,back){panel(`<h2>${t}</h2>`,[['Sorry',()=>settings(back)]]);}
+
+function lobby(){state='lobby';g=newGame();hide();}
+function gameSetup(){
+  state='setup';
+  panel(`<h2>Game setup</h2>${pick('map','Map',same(Object.keys(MAPS)))}${pick('diff','Difficulty',same(Object.keys(DIFF)))}${pick('color','Your color',[['#2882ff','Blue'],['#37d67a','Green'],['#b45cff','Purple'],['#ff8c1a','Orange']])}${pick('enemy','Enemies',[['Chase','Chase you'],['Zigzag','Zigzag'],['Lazy','Slow but tough']])}${check('cheat','Cheat mode (unlimited health, damage and bullet speed)')}`,
+    [['Back to lobby',()=>{state='lobby';hide();}]]);
+}
+function start(){state='play';g=newGame();hide();}
+function pause(){state='pause';panel('<h2>Paused</h2>'+joke(),[['Resume',()=>{state='play';hide();}],['Restart',start],['Lobby',lobby],['Main menu',menu]]);}
+function over(){state='over';panel(`<h2>Game over</h2><p>You survived ${Math.floor(g.time)} seconds${set.cheat?' (cheating)':''}</p>${joke()}`,[['Play again',start],['Lobby',lobby],['Main menu',menu]]);}
+
+const UPGRADES=[
+  ['Shoot faster',()=>g.delay>.08,()=>g.delay=Math.max(.08,g.delay*.8)],
+  ['Stronger bullets',()=>true,()=>g.damage++],
+  ['Extra bullet',()=>g.guns<7,()=>g.guns++],
+  ['Run faster',()=>g.speed<400,()=>g.speed+=30],
+  ['Heal 30',()=>g.hp<100,()=>g.hp=Math.min(100,g.hp+30)]
+];
+let choices=[];
+function levelUp(){
+  state='level';mouse.down=false;
+  choices=UPGRADES.filter(u=>u[1]()).slice().sort(()=>Math.random()-.5).slice(0,3);
+  panel('<h2>Level up! Click one or press its number</h2>',choices.map((u,i)=>[`${i+1}: ${u[0]}`,()=>choose(i)]));
+}
+function choose(i){if(!choices[i])return;choices[i][2]();state='play';hide();}
 
 function spawn(){
-  const side=Math.random()<.5;
+  const side=Math.random()<.5,d=DIFF[set.diff],lazy=set.enemy==='Lazy';
   const x=side?(Math.random()<.5?-20:W+20):Math.random()*W;
   const y=side?Math.random()*H:(Math.random()<.5?-20:H+20);
-  g.enemies.push({x,y,hp:1+Math.floor(g.time/30),speed:Math.min(200,60+Math.random()*40+g.time*.5)});
+  g.enemies.push({x,y,hp:(1+Math.floor(g.time/30))*(lazy?2:1),speed:Math.min(200,60+Math.random()*40+g.time*.5)*d*(lazy?.6:1),phase:Math.random()*7});
+}
+
+function move(dt){
+  const mx=!!(keys.KeyD||keys.ArrowRight)-!!(keys.KeyA||keys.ArrowLeft);
+  const my=!!(keys.KeyS||keys.ArrowDown)-!!(keys.KeyW||keys.ArrowUp);
+  const len=Math.hypot(mx,my)||1;
+  g.x=Math.max(18,Math.min(W-18,g.x+mx/len*g.speed*dt));
+  g.y=Math.max(18,Math.min(H-18,g.y+my/len*g.speed*dt));
+}
+
+function shoot(dt){
+  g.shot-=dt;
+  if(mouse.down&&g.shot<=0){
+    const a=Math.atan2(mouse.y-g.y,mouse.x-g.x),v=set.cheat?1600:550;
+    for(let i=0;i<g.guns;i++){
+      const t=a+(i-(g.guns-1)/2)*Math.PI/18;
+      g.bullets.push({x:g.x,y:g.y,vx:Math.cos(t)*v,vy:Math.sin(t)*v});
+    }
+    g.shot=set.cheat?.08:g.delay;
+  }
+  g.bullets=g.bullets.filter(b=>{
+    // small steps so fast bullets cannot skip past an enemy
+    for(let s=0;s<4;s++){
+      b.x+=b.vx*dt/4;b.y+=b.vy*dt/4;
+      const e=g.enemies.find(e=>Math.hypot(b.x-e.x,b.y-e.y)<18);
+      if(e){
+        e.hp-=set.cheat?Infinity:g.damage;
+        if(e.hp<=0){g.enemies.splice(g.enemies.indexOf(e),1);g.xp++;}
+        return false;
+      }
+    }
+    return b.x>0&&b.x<W&&b.y>0&&b.y<H;
+  });
 }
 
 function update(dt){
-  let mx=!!(keys.KeyD||keys.ArrowRight)-!!(keys.KeyA||keys.ArrowLeft);
-  let my=!!(keys.KeyS||keys.ArrowDown)-!!(keys.KeyW||keys.ArrowUp);
-  const len=Math.hypot(mx,my)||1;
-  g.x=Math.max(18,Math.min(W-18,g.x+mx/len*250*dt));
-  g.y=Math.max(18,Math.min(H-18,g.y+my/len*250*dt));
-  g.time+=dt; g.shot-=dt; g.spawn-=dt;
-  if(mouse.down&&g.shot<=0){
-    const a=Math.atan2(mouse.y-g.y,mouse.x-g.x);
-    for(let i=0;i<g.guns;i++){
-      const t=a+(i-(g.guns-1)/2)*Math.PI/18;
-      g.bullets.push({x:g.x+Math.cos(t)*35,y:g.y+Math.sin(t)*35,vx:Math.cos(t)*550,vy:Math.sin(t)*550});
-    }
-    g.shot=g.delay;
-  }
-  if(g.spawn<=0){spawn();g.spawn=Math.max(.25,1.2-g.time*.01);}
-  g.bullets=g.bullets.filter(b=>{
-    b.x+=b.vx*dt; b.y+=b.vy*dt;
-    if(b.x<0||b.x>W||b.y<0||b.y>H)return false;
-    const e=g.enemies.find(e=>Math.hypot(b.x-e.x,b.y-e.y)<18);
-    if(!e)return true;
-    e.hp-=g.damage;
-    if(e.hp<=0){g.enemies.splice(g.enemies.indexOf(e),1);g.xp++;}
-    return false;
-  });
+  move(dt);shoot(dt);
+  g.time+=dt;g.spawn-=dt;g.flash-=dt;
+  if(g.spawn<=0){spawn();g.spawn=Math.max(.25,1.2-g.time*.01)/DIFF[set.diff];}
   g.enemies=g.enemies.filter(e=>{
-    const d=Math.hypot(g.x-e.x,g.y-e.y)||1;
-    e.x+=(g.x-e.x)/d*e.speed*dt; e.y+=(g.y-e.y)/d*e.speed*dt;
-    if(Math.hypot(g.x-e.x,g.y-e.y)<32){g.hp-=10;return false;}
+    let a=Math.atan2(g.y-e.y,g.x-e.x);
+    if(set.enemy==='Zigzag')a+=Math.sin(g.time*5+e.phase);
+    e.x+=Math.cos(a)*e.speed*dt;e.y+=Math.sin(a)*e.speed*dt;
+    if(Math.hypot(g.x-e.x,g.y-e.y)<32){if(!set.cheat){g.hp-=10;g.flash=.2;}return false;}
     return true;
   });
-  if(g.xp>=g.next){g.xp-=g.next;g.level++;g.next+=4;g.choosing=true;}
+  if(g.hp<=0)over();
+  else if(g.xp>=g.next){g.xp-=g.next;g.level++;g.next+=4;levelUp();}
 }
 
 function circle(x,y,r,color){c.fillStyle=color;c.beginPath();c.arc(x,y,r,0,7);c.fill();}
-function text(t,y,size){c.fillStyle='#f0f0f0';c.font=size+'px sans-serif';c.fillText(t,W/2,y);}
+function label(t,x,y){c.fillStyle='#f0f0f0';c.font='20px "Comic Sans MS",cursive';c.textAlign='center';c.fillText(t,x,y);}
+const PADS=[{x:220,y:300,t:'Game setup',col:'#ffdc3c',fn:gameSetup},{x:680,y:300,t:'Start game',col:'#37d67a',fn:start}];
 
 function draw(){
-  c.fillStyle='#000';c.fillRect(0,0,W,H);
-  c.fillStyle='#23232d';
+  const [bg,line]=MAPS[set.map];
+  c.save();
+  c.fillStyle=bg;c.fillRect(0,0,W,H);
+  if(g.flash>0&&set.shake)c.translate(Math.random()*10-5,Math.random()*10-5);
+  c.fillStyle=line;
   for(let x=0;x<W;x+=50)c.fillRect(x,0,1,H);
   for(let y=0;y<H;y+=50)c.fillRect(0,y,W,1);
+  if(state==='lobby'){
+    for(const p of PADS){circle(p.x,p.y,55,p.col+'66');label(p.t,p.x,p.y-70);}
+    label('Lobby: walk into a circle (WASD or arrows). Esc for main menu.',W/2,50);
+    label(`${set.map}, ${set.diff}${set.cheat?', cheats on':''}`,W/2,560);
+  }
   g.bullets.forEach(b=>circle(b.x,b.y,4,'#ffdc3c'));
   g.enemies.forEach(e=>circle(e.x,e.y,14,'#e63232'));
   c.save();c.translate(g.x,g.y);c.rotate(Math.atan2(mouse.y-g.y,mouse.x-g.x));
   c.fillStyle='#9696a0';c.fillRect(8,-6,28,12);c.restore();
-  circle(g.x,g.y,18,'#2882ff');
-  c.textAlign='left';c.fillStyle='#f0f0f0';c.font='22px sans-serif';
-  c.fillText(`HP ${Math.max(0,g.hp)}   Level ${g.level}   XP ${g.xp}/${g.next}   Time ${Math.floor(g.time)}s`,12,28);
-  c.textAlign='center';
-  const lines=g.hp<=0?['GAME OVER',`You survived ${Math.floor(g.time)} seconds`,'Press R to restart']
-    :g.choosing?['LEVEL UP!','1: Shoot faster','2: Stronger bullets','3: Extra bullet']:[];
-  lines.forEach((t,i)=>text(t,200+i*50,i?26:52));
+  circle(g.x,g.y,18,set.color);
+  if(state==='play'||state==='level'||state==='pause')
+    label(`HP ${set.cheat?'∞':Math.max(0,g.hp)}   Level ${g.level}   XP ${g.xp}/${g.next}   Time ${Math.floor(g.time)}s   Esc: pause`,W/2,28);
+  c.restore();
 }
 
 addEventListener('keydown',e=>{
-  if(e.code.startsWith('Arrow'))e.preventDefault();
+  if(e.code.startsWith('Arrow')&&(state==='play'||state==='lobby'))e.preventDefault();
   keys[e.code]=true;
-  if(g.hp<=0&&e.code==='KeyR')g=newGame();
-  else if(g.choosing&&['1','2','3'].includes(e.key)){
-    if(e.key==='1')g.delay=Math.max(.08,g.delay*.8);
-    else if(e.key==='2')g.damage++;
-    else g.guns=Math.min(7,g.guns+1);
-    g.choosing=false;
-  }
+  if(e.code==='Escape'){
+    if(state==='play')pause();else if(state==='pause'){state='play';hide();}else if(state==='lobby')menu();
+  }else if(state==='level'&&['1','2','3'].includes(e.key))choose(e.key-1);
+  else if(state==='over'&&e.code==='KeyR')start();
 });
 addEventListener('keyup',e=>keys[e.code]=false);
-addEventListener('blur',()=>{keys={};mouse.down=false;});
+addEventListener('blur',()=>{keys={};mouse.down=false;if(state==='play')pause();});
+ui.addEventListener('change',e=>{const k=e.target.dataset.k;if(k)set[k]=e.target.type==='checkbox'?e.target.checked:e.target.value;showMeme();});
 function point(e){const r=cv.getBoundingClientRect();mouse.x=(e.clientX-r.left)*W/r.width;mouse.y=(e.clientY-r.top)*H/r.height;}
 addEventListener('pointermove',point);
-addEventListener('pointerdown',e=>{point(e);if(e.button===0)mouse.down=true;});
+cv.addEventListener('pointerdown',e=>{point(e);if(e.button===0)mouse.down=true;});
 addEventListener('pointerup',()=>mouse.down=false);
 
 function loop(now){
   const dt=Math.max(0,Math.min((now-last)/1000,.05));last=now;
-  if(g.hp>0&&!g.choosing)update(dt);
-  draw();requestAnimationFrame(loop);
+  if(state==='play')update(dt);
+  else if(state==='lobby'){
+    move(dt);
+    const p=PADS.find(p=>Math.hypot(g.x-p.x,g.y-p.y)<55);
+    if(p){g.x=W/2;g.y=H/2;keys={};p.fn();}
+  }
+  draw();showMeme();requestAnimationFrame(loop);
 }
-g=newGame();requestAnimationFrame(loop);
+menu();requestAnimationFrame(loop);
 </script>
 </body>
 </html>
