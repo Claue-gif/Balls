@@ -1,16 +1,11 @@
 # Blue Ball is racist
 
-You are a blue circle with a rectangle gun. Shoot red circles, because you are racist, level up and survive as long as you can. Dont let them touch you..  Youarea blue ball, you are supperior to them since you gun.
-
+You are a blue circle with a gun. The enemies are dumb when you play easy but will hunt you down like a seal team 6 squad when you choose impossible. Trust me, i only survived 106 seconds on impossible level.
 ## Controls
 - Move: WASD or arrow keys
 - Aim: mouse
+- Jump: space
 - Shoot: hold left click
-- Pick an upgrade: 1, 2 or 3
-- Restart: R
-
-## Ideas to improve it
-- New enemy types and bosses
-- Sound effects and music
-- Save the best survival time
-- A bigger map with a camera that follows the player
+- Pick an upgrade: 1, 2, 3 or just use your mouse.
+- Restart: R or pause with esc
+- ehhh.. more controls later in the game.
