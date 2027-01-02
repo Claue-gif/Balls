@@ -185,7 +185,36 @@ const levelAt=(x,y)=>{
   const k=j*COLS+i,d=g.r[k];if(d===undefined)return g.h[k];
   const [dx,dy]=DIRS[d];return g.h[k]+Math.max(0,Math.min(1,.5+(x/C-i-.5)*dx+(y/C-j-.5)*dy));
 };
-const ground=(x,y,r=0)=>L*(r?Math.max(levelAt(x-r,y-r),levelAt(x+r,y-r),levelAt(x-r,y+r),levelAt(x+r,y+r)):levelAt(x,y));
+const HN=160,SPAN=5600;let hmap=null;
+function terr(x,y){
+  if(!g?.homes||!hmap)return 0;
+  const u=Math.max(0,Math.min(HN-1.001,((x-W/2)/SPAN+.5)*(HN-1))),v=Math.max(0,Math.min(HN-1.001,((y-H/2)/SPAN+.5)*(HN-1))),i=u|0,j=v|0,a=u-i,b=v-j,k=j*HN+i;
+  return (hmap[k]*(1-a)+hmap[k+1]*a)*(1-b)+(hmap[k+HN]*(1-a)+hmap[k+HN+1]*a)*b;
+}
+function erodedHills(pads){
+  const m=new Float32Array(HN*HN),seed=Math.random()*99;
+  const rnd=(i,j)=>{const v=Math.sin(i*127.1+j*311.7+seed)*43758.5;return v-Math.floor(v);};
+  const noise=(x,y)=>{const i=Math.floor(x),j=Math.floor(y),a=x-i,b=y-j,sa=a*a*(3-2*a),sb=b*b*(3-2*b);return (rnd(i,j)*(1-sa)+rnd(i+1,j)*sa)*(1-sb)+(rnd(i,j+1)*(1-sa)+rnd(i+1,j+1)*sa)*sb;};
+  for(let j=0;j<HN;j++)for(let i=0;i<HN;i++)m[j*HN+i]=noise(i/22,j/22)*.65+noise(i/9,j/9)*.28+noise(i/4,j/4)*.07;
+  for(let d=0;d<9000;d++){   // each droplet runs downhill, picking up and dropping soil
+    let x=Math.random()*(HN-2),y=Math.random()*(HN-2),vx=0,vy=0,soil=0,speed=1,water=1;
+    for(let n=0;n<30;n++){
+      const i=x|0,j=y|0,k=j*HN+i,gx=m[k+1]-m[k],gy=m[k+HN]-m[k];
+      vx=vx*.3-gx*.7;vy=vy*.3-gy*.7;const len=Math.hypot(vx,vy);if(len<1e-6)break;
+      x+=vx/len;y+=vy/len;if(x<0||y<0||x>=HN-2||y>=HN-2)break;
+      const drop=m[k]-m[(y|0)*HN+(x|0)],room=Math.max(drop,.002)*speed*water*6;
+      const move=drop<0?Math.min(soil,-drop):soil>room?(soil-room)*.3:-Math.min((room-soil)*.3,drop);
+      soil-=move;m[k]+=move;speed=Math.sqrt(Math.max(0,speed*speed+drop*8));water*=.97;
+    }
+  }
+  for(let j=0;j<HN;j++)for(let i=0;i<HN;i++){
+    const x=(i/(HN-1)-.5)*SPAN+W/2,y=(j/(HN-1)-.5)*SPAN+H/2,out=Math.max(0,-x,x-W,-y,y-H);
+    let flat=1;for(const [px,py] of pads)flat=Math.min(flat,Math.max(0,(Math.hypot(x-px,y-py)-210)/220));
+    m[j*HN+i]=(m[j*HN+i]-.35)*90*flat+Math.min(380,out*.4)*m[j*HN+i];
+  }
+  return m;
+}
+const ground=(x,y,r=0)=>terr(x,y)+L*(r?Math.max(levelAt(x-r,y-r),levelAt(x+r,y-r),levelAt(x-r,y+r),levelAt(x+r,y+r)):levelAt(x,y));
 // put ramps where there is flat ground on one side and a ledge one level up on the other
 function addRamps(h,course){
   const r={},spots=[];
@@ -209,8 +238,13 @@ const UP=80;   // height of the second floor
 function houses(){
   const h=new Array(COLS*ROWS).fill(0),r={},slabs=new Set(),stone=new Set(),trees=new Set(),homes=[];
   const set_=(i,j,v)=>h[j*COLS+i]=v;
-  [[2,2],[11,1],[20,2],[2,13],[11,14],[20,13]].forEach(([x,y],n)=>{
-    const ruin=n===2||n===3;homes.push({x,y,ruin});
+  const spots=[];
+  for(let n=0;n<400&&spots.length<12;n++){
+    const x=2+(Math.random()*(COLS-10)|0),y=2+(Math.random()*(ROWS-9)|0);
+    if(spots.every(([a,b])=>Math.abs(a-x)>8||Math.abs(b-y)>7)&&Math.hypot(x+3-COLS/2,y+2.5-ROWS/2)>6)spots.push([x,y]);
+  }
+  spots.forEach(([x,y],n)=>{
+    const ruin=n%3===2;homes.push({x,y,ruin});
     for(let i=0;i<6;i++)for(let j=0;j<5;j++){
       const k=(y+j)*COLS+x+i,edge=i===0||i===5||j===0||j===4,door=(i===2||i===3)&&(j===0||j===4)||i===0&&j===2;
       if(edge&&!door){set_(x+i,y+j,ruin?(i*7+j*3+n)%4:4);if(ruin)stone.add(k);}
@@ -219,8 +253,13 @@ function houses(){
     if(ruin){set_(x+4,y+1,1);stone.add((y+1)*COLS+x+4);}
     else{r[(y+2)*COLS+x+1]=0;set_(x+2,y+2,1);r[(y+2)*COLS+x+2]=0;}   // stairs
   });
-  for(const [i,j] of [[1,0],[0,8],[0,11],[9,2],[9,5],[10,6],[18,5],[19,6],[27,8],[27,11],[9,13],[8,16],[18,14],[19,17],[26,18],[13,8],[16,11],[6,9],[21,10]]){set_(i,j,3);trees.add(j*COLS+i);}
-  for(const [i,j] of [[9,9],[10,9],[17,8],[5,10],[22,9],[12,12],[18,12]]){set_(i,j,1);stone.add(j*COLS+i);}
+  const free=(i,j)=>Math.hypot(i-COLS/2,j-ROWS/2)>4&&homes.every(o=>i<o.x-1||i>o.x+6||j<o.y-1||j>o.y+5);
+  for(let n=0;n<190;n++){   // forests grow in clumps
+    const cx=Math.random()*COLS,cy=Math.random()*ROWS;
+    for(let t=0;t<2;t++){const i=cx+Math.random()*3-1.5|0,j=cy+Math.random()*3-1.5|0;if(i>=0&&j>=0&&i<COLS&&j<ROWS&&free(i,j)&&trees.size<170){set_(i,j,3);trees.add(j*COLS+i);}}
+  }
+  for(let n=0;n<40;n++){const i=Math.random()*COLS|0,j=Math.random()*ROWS|0;if(free(i,j)&&!trees.has(j*COLS+i)){set_(i,j,1);stone.add(j*COLS+i);}}
+  hmap=erodedHills(homes.map(o=>[(o.x+3)*C,(o.y+2.5)*C]));
   const course=homes.filter(o=>!o.ruin).map(o=>(o.y+1)*COLS+o.x+3);
   return{h,r,slabs,stone,trees,homes,course};
 }
@@ -297,6 +336,7 @@ function move(dt){
   if(ny!==g.y+g.vy*dt)g.vy*=-.5;
   if(floorAt(g.x,ny,12,g.z)<=g.z+12)g.y=ny;else g.vy=0;
   const floorZ=floorAt(g.x,g.y,12,g.z);
+  if(g.homes&&!air&&g.vz<=0&&g.z>floorZ&&g.z-floorZ<9)g.z=floorZ;
   if(g.z<UP-16&&g.z>40&&slabAt(g.x,g.y)){g.z=40;g.vz=Math.min(0,g.vz);}   // bump your head on the ceiling
   if(!air&&g.vz<=0&&g.z-floorZ<12)g.z=floorZ;
   if(keys.Space&&g.z<=floorZ+.5&&g.vz<=0){g.vz=JUMP;sfx('jump');}
@@ -372,7 +412,7 @@ function pickups(dt){
     if(g.drop<=0){
       const free=g.h.map((v,i)=>[v,i]).filter(([v,i])=>v<2&&!g.course.includes(i));
       const i=pick1(free)[1];
-      g.pickups.push({type:pick1(['Shotgun','Minigun']),x:(i%COLS+.5)*C,y:((i/COLS|0)+.5)*C,z:g.h[i]*L,life:16});g.drop=13;
+      g.pickups.push({type:pick1(['Shotgun','Minigun']),x:(i%COLS+.5)*C,y:((i/COLS|0)+.5)*C,z:ground((i%COLS+.5)*C,((i/COLS|0)+.5)*C),life:16});g.drop=13;
     }
     if(g.towerDrop<=0&&!g.pickups.some(p=>p.tower)){
       const i=g.course[3];
@@ -397,6 +437,7 @@ function spawn(){
     const side=Math.random()<.5;
     x=side?(Math.random()<.5?25:W-25):25+Math.random()*(W-50);
     y=side?25+Math.random()*(H-50):(Math.random()<.5?25:H-25);
+  if(g.homes){const a=Math.random()*7,r=450+Math.random()*350;x=Math.max(25,Math.min(W-25,g.x+Math.cos(a)*r));y=Math.max(25,Math.min(H-25,g.y+Math.sin(a)*r));}
   }while(Math.hypot(x-g.x,y-g.y)<250);
   const cf=CFG[set.diff],role=cf.mix[g.made++%cf.mix.length];
   g.enemies.push({role,group:role==='red'?g.reds++%cf.hordes.length:0,angry:8+Math.random()*14,charging:false,x,y,z:ground(x,y,10)+160,vz:0,kx:0,ky:0,hp:(1+Math.floor(g.time/30))*(lazy?2:1)*(role==='purple'?cf.tank:1),
@@ -462,8 +503,9 @@ function pickRally(){
   let best=null,score=-Infinity;
   const others=g.rallies.filter(Boolean);
   for(let k=0;k<80;k++){
-    const x=60+Math.random()*(W-120),y=60+Math.random()*(H-120),d=Math.hypot(x-g.x,y-g.y);
-    if(ground(x,y,20)>L||d<200)continue;
+    const near=(v,max)=>g.homes?Math.max(60,Math.min(max-60,v+Math.random()*1200-600)):60+Math.random()*(max-120);
+    const x=near(g.x,W),y=near(g.y,H),d=Math.hypot(x-g.x,y-g.y);
+    if(ground(x,y,20)-terr(x,y)>L||d<200)continue;
     let walls=0;for(let a=0;a<8;a++)if(ground(x+Math.cos(a*Math.PI/4)*70,y+Math.sin(a*Math.PI/4)*70)>ground(x,y))walls++;
     const heading=(g.vx*(x-g.x)+g.vy*(y-g.y))/d;
     const crowd=others.some(o=>Math.hypot(o.x-x,o.y-y)<180)?250:0;
@@ -759,22 +801,53 @@ function villageMats(){
 }
 const roofGeo=new THREE.ConeGeometry(Math.SQRT1_2,1,4,1,true).rotateY(Math.PI/4);
 const coneGeo=new THREE.ConeGeometry(1,1,9),trunkGeo=new THREE.CylinderGeometry(6,9,50,8);
+function lsystemTree(){   // each bud grows a trunk piece, side branches and a new bud
+  const wood_=[],needles=[],snow=[],up=new THREE.Vector3(0,1,0);
+  const limb=(pos,q,len,r)=>{const dir=up.clone().applyQuaternion(q),geo=new THREE.CylinderGeometry(r*.7,r,len,5,1,true);
+    geo.applyQuaternion(q);geo.translate(...pos.clone().addScaledVector(dir,len/2).toArray());wood_.push(geo);return pos.clone().addScaledVector(dir,len);};
+  const tip=(pos,r)=>{for(const [list,k,dy] of [[needles,1,0],[snow,.55,r*.5]]){const c=new THREE.ConeGeometry(r*k,r*1.1*k,7);c.translate(pos.x,pos.y+dy,pos.z);list.push(c);}};
+  const bud=(pos,q,depth,len,r)=>{
+    const top=limb(pos,q,len,r),n=depth+2,turn=Math.random()*7;
+    for(let i=0;i<n;i++){
+      const b=q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0,turn+i*6.283/n,1.75,'YXZ')));
+      tip(limb(top,b,len*(.45+depth*.12),r*.35),7+depth*3.5);
+    }
+    if(depth)bud(top,q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random()*.1-.05,2.4,Math.random()*.1-.05))),depth-1,len*.82,r*.7);
+    else tip(top,11);
+  };
+  bud(new THREE.Vector3(),new THREE.Quaternion(),3,40,8);
+  return [wood_,needles,snow].map(l=>mergeGeometries(l));
+}
+let treeKinds;
+function backdrop(M){   // eroded mountains and forest beyond the edge, so the world seems to go on
+  const geo=new THREE.PlaneGeometry(SPAN,SPAN,140,140).rotateX(-Math.PI/2),p=geo.attributes.position;
+  for(let i=0;i<p.count;i++){const x=p.getX(i),z=p.getZ(i),inside=Math.abs(x)<W/2-40&&Math.abs(z)<H/2-40;p.setY(i,inside?-60:terr(x+W/2,z+H/2)-1);}
+  geo.computeVertexNormals();mesh(geo,M.snow,terrain).userData.own=true;
+}
 function villageTerrain(){
   const M=villageMats(),o=new THREE.Object3D();
+  treeKinds??=[lsystemTree(),lsystemTree(),lsystemTree()];
+  backdrop(M);
+  const forest=[[],[],[]];
+  g.trees.forEach(k=>forest[k%3].push([(k%COLS+.5)*C,((k/COLS|0)+.5)*C]));
+  for(let n=0;n<420;){const x=Math.random()*(W+1400)-700,y=Math.random()*(H+1400)-700;if(x>-30&&x<W+30&&y>-30&&y<H+30)continue;forest[n++%3].push([x,y]);}
+  forest.forEach((list,v)=>[M.bark,M.pine,M.snow].forEach((mat,part)=>{
+    const m=new THREE.InstancedMesh(treeKinds[v][part],mat,list.length);m.castShadow=part<2;
+    list.forEach(([x,y],n)=>{o.position.set(X(x),terr(x,y)-3,Z(y));o.rotation.set(0,n*2.4,0);o.scale.setScalar(.85+(n%5)*.09);o.updateMatrix();m.setMatrixAt(n,o.matrix);});
+    terrain.add(m);
+  }));
+  o.rotation.set(0,0,0);
   const many=(geo,mat,list)=>{   // one draw call for each material; list: [x,y,z,sx,sy,sz]
     if(!list.length)return;
     const m=new THREE.InstancedMesh(geo,mat,list.length);m.castShadow=m.receiveShadow=true;
-    list.forEach(([x,y,z,sx,sy,sz],n)=>{o.position.set(X(x),y,Z(z));o.scale.set(sx,sy,sz);o.updateMatrix();m.setMatrixAt(n,o.matrix);});
+    list.forEach(([x,y,z,sx,sy,sz],n)=>{o.position.set(X(x),y+terr(x,z),Z(z));o.scale.set(sx,sy,sz);o.updateMatrix();m.setMatrixAt(n,o.matrix);});
     terrain.add(m);
   };
-  const walls=[],rocks=[],trunks=[],leaves=[],caps=[],floors_=[],lintels=[],lamps=[],posts=[];
+  const walls=[],rocks=[],caps=[],floors_=[],lintels=[],lamps=[],posts=[];
   g.h.forEach((v,k)=>{
     if(!v)return;
     const x=(k%COLS+.5)*C,z=((k/COLS|0)+.5)*C;
-    if(g.trees.has(k)){
-      trunks.push([x,25,z,1,1,1]);
-      for(let n=0;n<3;n++){const w=34-n*8,y=52+n*28;leaves.push([x,y,z,w,48,w]);caps.push([x,y+17,z,w*.46,18,w*.46]);}
-    }else{
+    if(!g.trees.has(k)){
       (g.stone.has(k)?rocks:walls).push([x,v*L/2,z,C,v*L,C]);
       if(g.stone.has(k))caps.push([x,v*L+3,z,30,7,30]);
     }
@@ -789,11 +862,11 @@ function villageTerrain(){
     posts.push([cx-75,22,(h.y+5)*C+6,5,44,5]);lamps.push([cx-75,48,(h.y+5)*C+6,11,11,11]);
   }
   many(cube,M.wood,[...walls,...floors_,...lintels,...posts]);many(cube,M.stone,rocks);
-  many(trunkGeo,M.bark,trunks);many(coneGeo,M.pine,leaves);many(coneGeo,M.snow,caps);many(cube,M.lamp,lamps);
+  many(coneGeo,M.snow,caps);many(cube,M.lamp,lamps);
   for(const k in g.r){const m=mesh(wedge,M.wood,terrain),[dx,dy]=DIRS[g.r[k]];m.position.set(X((k%COLS+.5)*C),g.h[k]*L,Z(((k/COLS|0)+.5)*C));m.rotation.y=-Math.atan2(dy,dx);}
 }
 function buildTerrain(){
-  terrain.clear();
+  terrain.traverse(m=>m.userData.own&&m.geometry.dispose());terrain.clear();
   if(g.homes)return villageTerrain();
   const look=boxLooks[set.map]??=boxLook(set.map);
   for(const [k,d] of Object.entries(g.r)){
@@ -1025,15 +1098,20 @@ let SX=90,SY=60,posA=floor.geometry.attributes.position;
 function setArena(big){
   if(big){prevMap??=set.map;set.map='Snow';}else if(prevMap){set.map=prevMap;prevMap=null;}
   if(!big)third=false;
-  const w=big?1400:900;if(w===W)return;
-  W=w;H=big?1000:600;COLS=W/C;ROWS=H/C;SX=W/10;SY=H/10;
+  const w=big?2400:900;if(w===W)return;
+  W=w;H=big?1600:600;COLS=W/C;ROWS=H/C;SX=big?W/20:90;SY=big?H/20:60;
   floor.geometry.dispose();floor.geometry=new THREE.PlaneGeometry(W,H,SX,SY);posA=floor.geometry.attributes.position;
   Object.assign(sun.shadow.camera,big?{left:-900,right:900,top:900,bottom:-900}:{left:-600,right:600,top:600,bottom:-600});sun.shadow.camera.updateProjectionMatrix();
   buildFence();
 }
 let dirty=false,frame=0,puff=0;
 function resetGround(){for(let i=0;i<posA.count;i++)posA.setZ(i,0);dirty=true;}
-function dent(x,y,r,depth){   // push the floor down, with a small raised rim
+function shapeFloor(){
+  for(let i=0;i<posA.count;i++){const x=posA.getX(i)+W/2,y=H/2+(-posA.getY(i));posA.setZ(i,terr(x,y));}
+  posA.needsUpdate=true;floor.geometry.computeVertexNormals();
+}
+function dent(x,y,r,depth){
+  if(g.homes)return;   // push the floor down, with a small raised rim
   for(let j=Math.max(0,(y-r*1.5)/10|0);j<=Math.min(SY,(y+r*1.5)/10+1|0);j++)
   for(let i=Math.max(0,(x-r*1.5)/10|0);i<=Math.min(SX,(x+r*1.5)/10+1|0);i++){
     const d=Math.hypot(i*10-x,j*10-y)/r,k=j*(SX+1)+i,z=posA.getZ(k);
@@ -1076,7 +1154,7 @@ fog.position.y=45;scene.add(fog);
 const drifts=new THREE.Group();scene.add(drifts);
 const driftGeo=new THREE.SphereGeometry(1,20,10),driftMat=new THREE.MeshStandardMaterial({color:0xdfe9f7,roughness:.85});
 function buildEffects(){
-  resetGround();drifts.clear();
+  resetGround();if(g.homes)shapeFloor();drifts.clear();
   heights.image.data.fill(0);g.h.forEach((v,i)=>heights.image.data[i*4]=v);heights.needsUpdate=true;
   if(set.map!=='Snow')return;
   const add=(x,y,rx,ry,rz)=>{const m=mesh(driftGeo,driftMat,drifts);m.scale.set(rx,ry,rz);m.position.set(X(x),ground(x,y),Z(y));};
@@ -1101,7 +1179,9 @@ function effects(dt){
   }
   if(dirty&&++frame%4===0){posA.needsUpdate=true;floor.geometry.computeVertexNormals();dirty=false;}
 
-  air.visible=snow||lava;glitter.visible=snow&&high;fog.visible=sand&&high;drifts.visible=snow;
+  air.visible=snow||lava;glitter.visible=snow&&high;fog.visible=sand&&high;drifts.visible=snow&&!g.homes;
+  ground2.visible=fence.visible=!g.homes;
+  scene.fog=g.homes?(haze??=new THREE.Fog(0xaebccf,600,2300)):null;
   fog.material.uniforms.time.value=clock;
   if(air.visible){
     const p=air.geometry.attributes.position,col=air.geometry.attributes.color;
@@ -1141,6 +1221,7 @@ function applyLooks(){
 applyLooks();
 
 const world=new THREE.Group();scene.add(world);
+let haze;
 const ground2=new THREE.Mesh(new THREE.PlaneGeometry(2600,2000),std({roughness:1}));
 ground2.rotation.x=-Math.PI/2;ground2.position.y=-12;ground2.receiveShadow=true;scene.add(ground2);
 const G={cone:new THREE.ConeGeometry(1,1,9),cyl:new THREE.CylinderGeometry(1,1,1,9),ball:new THREE.SphereGeometry(1,12,8),rock:new THREE.DodecahedronGeometry(1),gem:new THREE.OctahedronGeometry(1)};
@@ -1210,7 +1291,8 @@ function draw(dt){
   if(g!==lastGame||terrain.userData.map!==set.map){lastGame=g;terrain.userData.map=set.map;clearSparks();prev={x:g.x,y:g.y};buildTerrain();buildEffects();world.traverse(m=>{if(m.userData.merged)m.geometry.dispose();});buildWorld();batchWorld();}
 
   // slowly circling sun, so the shadows move
-  sun.position.set(Math.cos(clock*.12)*460,430,Math.sin(clock*.12)*360);
+  const far=g.homes?[X(g.x),Z(g.y)]:[0,0];sun.target.position.set(far[0],0,far[1]);sun.target.updateMatrixWorld();
+  sun.position.set(far[0]+Math.cos(clock*.12)*460,430,far[1]+Math.sin(clock*.12)*360);
 
   const dx=g.x-prev.x,dz=g.y-prev.y,dist=Math.hypot(dx,dz);
   if(moving&&dist>0&&dist<60)ball.rotateOnWorldAxis(project.set(dz/dist,0,-dx/dist),dist/18);
